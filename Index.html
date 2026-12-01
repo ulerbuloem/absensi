@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Absensi Siswa — Scan QR</title>
 <!--
-  ABSENSI SISWA — Halaman Scan Kamera v3 (tampilan baru)
+  ABSENSI SISWA — Halaman Scan Kamera v4 (tampilan baru + suara)
   Di-hosting di luar Apps Script (mis. GitHub Pages) karena kamera diblokir di dalam Apps Script.
   Bisa juga dipakai dengan scanner barcode/RFID USB. Data dikirim ke Google Sheets lewat link Apps Script.
 -->
@@ -172,6 +172,11 @@
       <button id="btnKeCetak" class="sekunder">Cetak Kartu QR</button>
       <button id="btnUbahApi" class="sekunder">Ganti Link / Titik</button>
     </div>
+    <div class="baris" style="justify-content:center">
+      <button id="btnSuara" class="sekunder">🔊 Suara: Nyala</button>
+      <button id="btnTesSuara" class="sekunder">▶ Tes Suara</button>
+    </div>
+    <p id="infoSuara" class="pesan" style="font-size:13px"></p>
   </div>
 </div>
 
@@ -195,6 +200,7 @@
     <div class="baris">
       <button id="btnKamera" class="sekunder">Ganti Kamera Depan/Belakang</button>
       <button id="btnJeda" class="sekunder">Matikan Kamera</button>
+      <button id="btnSuara2" class="sekunder">🔊</button>
     </div>
   </div>
   <section id="layar" class="layar idle kolom">
@@ -231,7 +237,7 @@
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
   var KUNCI_API = 'absensi_api', KUNCI_TITIK = 'absensi_titik',
-      KUNCI_ANTRE = 'absensi_antre', KUNCI_DATA = 'absensi_data', KUNCI_KAM = 'absensi_kamera';
+      KUNCI_ANTRE = 'absensi_antre', KUNCI_DATA = 'absensi_data', KUNCI_KAM = 'absensi_kamera', KUNCI_SUARA = 'absensi_suara';
 
   function simpan(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
   function baca(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
@@ -280,6 +286,53 @@
       });
     } catch (e) {}
   }
+
+  /* ---------- suara pengumuman (Bahasa Indonesia) ---------- */
+  var suaraNyala = baca(KUNCI_SUARA) !== false;
+  var suaraId = null;
+  var bisaBicara = 'speechSynthesis' in window;
+  function pilihSuara() {
+    if (!bisaBicara) return;
+    var semua = speechSynthesis.getVoices() || [];
+    var id = semua.filter(function (v) { return /^id([-_]|$)/i.test(v.lang); });
+    // utamakan suara online yang lebih natural (Google / Microsoft Online)
+    id.sort(function (a, b) { return skor(b) - skor(a); });
+    suaraId = id[0] || null;
+    perbaruiInfoSuara();
+  }
+  function skor(v) { return (/google/i.test(v.name) ? 2 : 0) + (/online|natural/i.test(v.name) ? 2 : 0) + (v.localService ? 0 : 1); }
+  function perbaruiInfoSuara() {
+    var t = !bisaBicara ? 'Browser ini tidak mendukung suara. Gunakan Google Chrome atau Microsoft Edge.'
+      : suaraId ? 'Suara: ' + suaraId.name
+      : 'Suara Bahasa Indonesia belum terpasang di perangkat ini (lihat panduan). Untuk sementara memakai suara bawaan.';
+    if ($('infoSuara')) $('infoSuara').textContent = t;
+    var lbl = suaraNyala ? '🔊 Suara: Nyala' : '🔇 Suara: Mati';
+    $('btnSuara').textContent = lbl;
+    $('btnSuara2').textContent = suaraNyala ? '🔊' : '🔇';
+    $('btnSuara2').title = lbl;
+  }
+  function ucap(teks) {
+    if (!suaraNyala || !bisaBicara || !teks) return;
+    try {
+      speechSynthesis.cancel();              // jangan menumpuk antrean suara
+      var u = new SpeechSynthesisUtterance(teks);
+      u.lang = 'id-ID';
+      if (suaraId) u.voice = suaraId;
+      u.rate = 1.05; u.pitch = 1; u.volume = 1;
+      speechSynthesis.speak(u);
+    } catch (e) {}
+  }
+  function namaPanggil(n) {
+    var k = String(n).trim().split(/\s+/);
+    // "Muhammad Rizki ..." → "Muhammad Rizki"; "Siti Nurhaliza" → "Siti Nurhaliza"; selain itu nama depan saja
+    var depan2 = /^(m|m\.|muh|muh\.|moh|moh\.|mohammad|mohamad|muhammad|muhamad|siti|nur|dewi|putri|ahmad|achmad)$/i;
+    return (k.length > 1 && depan2.test(k[0])) ? k[0] + ' ' + k[1] : k[0];
+  }
+  function salam(menit) {
+    return menit < 660 ? 'Selamat pagi' : menit < 900 ? 'Selamat siang' : menit < 1080 ? 'Selamat sore' : 'Selamat malam';
+  }
+  function setSuara(nyala) { suaraNyala = nyala; simpan(KUNCI_SUARA, nyala); if (!nyala && bisaBicara) speechSynthesis.cancel(); perbaruiInfoSuara(); }
+  if (bisaBicara) { pilihSuara(); speechSynthesis.onvoiceschanged = pilihSuara; }
 
   /* ---------- tampilan ---------- */
   function tampil(jenis, nama, ket) {
@@ -355,8 +408,12 @@
     if (dobel) return;
 
     var s = D.kartu[uid];
-    if (!s) { tampil('error', 'Kartu tidak dikenal', 'Kode: ' + mentah); bunyi('error'); return; }
-    if (s.j) { tampil('info', s.n, s.k + ' · sudah absen pukul ' + s.j.slice(0, 5)); bunyi('info'); return; }
+    if (!s) { tampil('error', 'Kartu tidak dikenal', 'Kode: ' + mentah); bunyi('error'); ucap('Kartu tidak dikenal'); return; }
+    if (s.j) {
+      tampil('info', s.n, s.k + ' · sudah absen pukul ' + s.j.slice(0, 5)); bunyi('info');
+      ucap(namaPanggil(s.n) + ', sudah absen');
+      return;
+    }
 
     var w = bagian(sekarang());
     var telat = w.menit > D.batasMenit;
@@ -367,6 +424,10 @@
     tambahRiwayat(s, w.jam, telat);
     tampil(telat ? 'telat' : 'ok', s.n, s.k + ' · ' + w.jam.slice(0, 5) + ' · ' + (telat ? 'TERLAMBAT' : 'Tepat waktu'));
     bunyi(telat ? 'telat' : 'ok');
+    setTimeout(function () {
+      ucap(telat ? namaPanggil(s.n) + ', kamu terlambat. Besok datang lebih awal, ya.'
+                 : salam(w.menit) + ', ' + namaPanggil(s.n) + '. Selamat belajar.');
+    }, 180);
     if (navigator.vibrate) navigator.vibrate(telat ? [120, 80, 120] : 120);
     statusKirim();
   }
@@ -506,11 +567,20 @@
     mulaiMuat();
   };
   $('btnUbahApi').onclick = function () { bukaSetup(); };
+  $('btnSuara').onclick = function () { setSuara(!suaraNyala); };
+  $('btnSuara2').onclick = function () { setSuara(!suaraNyala); };
+  $('btnTesSuara').onclick = function () {
+    var w = bagian(sekarang());
+    if (!suaraNyala) setSuara(true);
+    ucap(salam(w.menit) + ', Ahmad. Selamat belajar.');
+    setTimeout(function () { ucap('Budi, kamu terlambat. Besok datang lebih awal, ya.'); }, 2600);
+  };
 
   /* ---------- mulai ---------- */
   $('btnMulai').onclick = function () {
     $('mulai').hidden = true;
     aktif = true;
+    ucap('Absensi siap digunakan');
     bunyi('');
     layarSiap();
     nyalakanKamera();
