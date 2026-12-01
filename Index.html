@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Absensi Siswa — Scan QR</title>
+<!--
+  ABSENSI SISWA — Halaman Scan Kamera v2
+  Di-hosting di luar Apps Script (mis. GitHub Pages) karena kamera diblokir di dalam Apps Script.
+  Bisa juga dipakai dengan scanner barcode/RFID USB. Data dikirim ke Google Sheets lewat link Apps Script.
+-->
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         background: #0f172a; color: #e2e8f0; min-height: 100vh; display: flex; flex-direction: column; }
+  header { display: flex; justify-content: space-between; align-items: center; padding: 12px 20px;
+           background: #1e293b; border-bottom: 1px solid #334155; gap: 12px; }
+  .sekolah { font-size: 20px; font-weight: 700; }
+  .sub { font-size: 13px; color: #94a3b8; margin-top: 2px; }
+  .jam { text-align: right; }
+  #jam { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  main { flex: 1; display: flex; gap: 16px; padding: 16px; min-height: 0; }
+  .kolom { flex: 1; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  #kamera { background: #000; border-radius: 16px; overflow: hidden; min-height: 240px; position: relative; }
+  #reader { width: 100%; }
+  #reader video { width: 100% !important; height: auto !important; display: block; }
+  #kameraInfo { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+                text-align: center; padding: 20px; color: #94a3b8; }
+  .layar { flex: 1; border-radius: 16px; display: flex; flex-direction: column; align-items: center;
+           justify-content: center; text-align: center; padding: 20px; transition: background .2s; min-height: 200px; }
+  .layar.idle { background: #1e293b; } .layar.ok { background: #15803d; } .layar.telat { background: #c2410c; }
+  .layar.error { background: #b91c1c; } .layar.info { background: #1d4ed8; }
+  .ikon { font-size: 70px; line-height: 1; }
+  .nama { font-size: 42px; font-weight: 800; margin-top: 14px; word-break: break-word; }
+  .ket { font-size: 22px; margin-top: 10px; }
+  aside { width: 300px; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  .stat { background: #1e293b; border-radius: 14px; padding: 12px 14px; }
+  .angka { font-size: 36px; font-weight: 800; }
+  .kecil { font-size: 13px; }
+  .on { color: #4ade80; } .tunda { color: #facc15; } .putus { color: #f87171; }
+  h3 { margin: 4px 0 0; font-size: 14px; color: #94a3b8; }
+  #riwayat { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; max-height: 40vh; }
+  #riwayat li { background: #1e293b; border-radius: 10px; padding: 7px 12px; margin-bottom: 6px;
+                font-size: 14px; display: flex; justify-content: space-between; gap: 8px; }
+  #riwayat .t { color: #fb923c; } #riwayat .w { color: #4ade80; }
+  button, select { font: inherit; font-size: 16px; padding: 10px 16px; border-radius: 10px; border: 0;
+                   background: #2563eb; color: #fff; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  .sekunder { background: #334155; }
+  .baris { display: flex; gap: 8px; flex-wrap: wrap; }
+  .overlay { position: fixed; inset: 0; background: rgba(15,23,42,.97); display: flex;
+             align-items: center; justify-content: center; z-index: 10; padding: 16px; }
+  .overlay[hidden] { display: none; }
+  #setup { z-index: 20; }
+  .kotak { background: #1e293b; border-radius: 18px; padding: 28px; width: min(560px, 100%);
+           text-align: center; display: flex; flex-direction: column; gap: 14px; }
+  .kotak h1, .kotak h2 { margin: 0; }
+  input.ketik { font: inherit; font-size: 16px; padding: 11px 13px; border-radius: 10px;
+                border: 1px solid #475569; background: #0f172a; color: #e2e8f0; width: 100%; }
+  .pesan { min-height: 1.3em; margin: 0; }
+
+  /* ----- mode cetak kartu ----- */
+  #modeCetak { display: none; background: #fff; color: #111; min-height: 100vh; }
+  body.cetak > header, body.cetak > main, body.cetak > .overlay { display: none !important; }
+  body.cetak #modeCetak { display: block; }
+  .alat { position: sticky; top: 0; background: #f1f5f9; padding: 12px 16px; display: flex; gap: 8px;
+          flex-wrap: wrap; align-items: center; border-bottom: 1px solid #cbd5e1; }
+  .alat input.ketik { width: 160px; background: #fff; color: #111; border-color: #94a3b8; }
+  .alat select { background: #fff; color: #111; border: 1px solid #94a3b8; }
+  #infoCetak { color: #334155; font-size: 14px; }
+  #lembar { display: grid; grid-template-columns: repeat(auto-fill, 85.6mm); gap: 2mm 4mm;
+            padding: 8mm; justify-content: center; }
+  .kartu { width: 85.6mm; height: 54mm; border: 0.3mm dashed #94a3b8; border-radius: 3mm; padding: 3mm;
+           display: flex; gap: 3mm; align-items: center; break-inside: avoid; page-break-inside: avoid;
+           background: #fff; overflow: hidden; }
+  .kartu .qr { width: 36mm; height: 36mm; flex: none; }
+  .kartu .qr img, .kartu .qr canvas { width: 36mm !important; height: 36mm !important; }
+  .kartu .isi { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1mm; }
+  .kartu .sek { font-size: 7.5pt; font-weight: 700; color: #1e3a8a; text-transform: uppercase; }
+  .kartu .nm { font-size: 11pt; font-weight: 800; line-height: 1.15; }
+  .kartu .kl { font-size: 9.5pt; }
+  .kartu .ks { font-size: 7.5pt; color: #475569; font-family: monospace; }
+  @page { size: A4; margin: 8mm; }
+  @media print {
+    .alat { display: none !important; }
+    #modeCetak { min-height: 0; }
+    #lembar { padding: 0; justify-content: start; }
+  }
+  @media (max-width: 860px) {
+    main { flex-direction: column; } aside { width: auto; }
+    .nama { font-size: 30px; } .ket { font-size: 17px; } .ikon { font-size: 50px; }
+    .layar { min-height: 150px; }
+  }
+</style>
+</head>
+<body>
+
+<!-- Pengaturan pertama kali: tempel link Apps Script -->
+<div id="setup" class="overlay" hidden>
+  <div class="kotak">
+    <h2>Sambungkan ke Google Sheets</h2>
+    <p>Tempel <b>link Apps Script</b> (berakhiran <code>/exec</code>). Lihat di Sheet: menu Absensi RFID → Tampilkan link.</p>
+    <input id="inpApi" class="ketik" placeholder="https://script.google.com/macros/s/…/exec">
+    <input id="inpTitik" class="ketik" placeholder="Nama titik absen, mis. Gerbang1">
+    <button id="btnSimpanApi">Simpan</button>
+    <p id="setupPesan" class="pesan"></p>
+  </div>
+</div>
+
+<div id="mulai" class="overlay">
+  <div class="kotak">
+    <h1 id="judulMulai">Absensi Siswa</h1>
+    <p id="mulaiInfo">Memuat data siswa…</p>
+    <button id="btnMulai" disabled>Mulai Absen</button>
+    <div class="baris" style="justify-content:center">
+      <button id="btnKeCetak" class="sekunder">Cetak Kartu QR</button>
+      <button id="btnUbahApi" class="sekunder">Ganti Link / Titik</button>
+    </div>
+  </div>
+</div>
+
+<header>
+  <div>
+    <div class="sekolah" id="namaSekolah">Absensi Siswa</div>
+    <div class="sub" id="infoTitik"></div>
+  </div>
+  <div class="jam">
+    <div id="jam">--:--:--</div>
+    <div class="sub" id="tanggal"></div>
+  </div>
+</header>
+
+<main>
+  <div class="kolom">
+    <div id="kamera"><div id="reader"></div><div id="kameraInfo">Kamera belum menyala</div></div>
+    <div class="baris">
+      <button id="btnKamera" class="sekunder">Ganti Kamera Depan/Belakang</button>
+      <button id="btnJeda" class="sekunder">Matikan Kamera</button>
+    </div>
+  </div>
+  <section id="layar" class="layar idle kolom">
+    <div class="ikon" id="ikon">📷</div>
+    <div class="nama" id="nama">Arahkan kartu ke kamera</div>
+    <div class="ket" id="ket"></div>
+  </section>
+  <aside>
+    <div class="stat">
+      <div class="angka" id="statHadir">0</div>
+      <div>sudah absen hari ini, dari <span id="statTotal">0</span> siswa</div>
+    </div>
+    <div class="stat kecil" id="statKirim"><span class="on">●</span> Terhubung</div>
+    <h3>Scan terakhir di titik ini</h3>
+    <ol id="riwayat"></ol>
+    <button id="btnMenu" class="sekunder">Menu</button>
+  </aside>
+</main>
+
+<div id="modeCetak">
+  <div class="alat">
+    <input id="pinCetak" class="ketik" type="password" inputmode="numeric" placeholder="PIN Admin">
+    <button id="btnAmbilKartu">Ambil Data</button>
+    <select id="pilihKelas" disabled><option value="">Semua kelas</option></select>
+    <button id="btnPrint" disabled>Cetak / Simpan PDF</button>
+    <button id="btnKeluarCetak" class="sekunder">Kembali ke Absen</button>
+    <span id="infoCetak"></span>
+  </div>
+  <div id="lembar"></div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var KUNCI_API = 'absensi_api', KUNCI_TITIK = 'absensi_titik',
+      KUNCI_ANTRE = 'absensi_antre', KUNCI_DATA = 'absensi_data', KUNCI_KAM = 'absensi_kamera';
+
+  function simpan(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  function baca(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
+
+  var API = '', titik = 'Kamera';
+  var D = null, offset = 0, antre = [], mengirim = false, gagalKirim = 0;
+  var tapTerakhir = { uid: '', t: 0 }, timerLayar = null, aktif = false;
+  var qr = null, kameraJalan = false, arahKamera = baca(KUNCI_KAM) || 'environment';
+
+  /* ---------- koneksi ke Apps Script ---------- */
+  function api(body) {
+    return fetch(API, { method: 'POST', body: JSON.stringify(body), redirect: 'follow' })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { if (!j.ok) throw new Error(j.error || 'Gagal'); return j.data; });
+  }
+
+  /* ---------- waktu (WIB) ---------- */
+  var fmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit',
+    day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+  var fmtTgl = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', weekday: 'long',
+    day: 'numeric', month: 'long', year: 'numeric' });
+  function bagian(ms) {
+    var o = {};
+    fmt.formatToParts(new Date(ms)).forEach(function (p) { o[p.type] = p.value; });
+    if (o.hour === '24') o.hour = '00';
+    return { tgl: o.year + '-' + o.month + '-' + o.day, jam: o.hour + ':' + o.minute + ':' + o.second,
+             menit: Number(o.hour) * 60 + Number(o.minute) };
+  }
+  function sekarang() { return Date.now() + offset; }
+  function norm(s) { return String(s == null ? '' : s).trim().toUpperCase().replace(/^0+/, ''); }
+
+  /* ---------- suara ---------- */
+  var audio = null;
+  function bunyi(jenis) {
+    try {
+      if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+      if (audio.state === 'suspended') audio.resume();
+      var pola = { ok: [[880, 0, .15]], telat: [[660, 0, .15], [660, .22, .15]],
+                   error: [[220, 0, .5]], info: [[520, 0, .12]] }[jenis] || [];
+      pola.forEach(function (p) {
+        var o = audio.createOscillator(), g = audio.createGain();
+        o.frequency.value = p[0]; o.connect(g); g.connect(audio.destination);
+        var t = audio.currentTime + p[1];
+        g.gain.setValueAtTime(.25, t); g.gain.exponentialRampToValueAtTime(.001, t + p[2]);
+        o.start(t); o.stop(t + p[2] + .02);
+      });
+    } catch (e) {}
+  }
+
+  /* ---------- tampilan ---------- */
+  function tampil(jenis, nama, ket) {
+    $('layar').className = 'layar kolom ' + jenis;
+    $('ikon').textContent = { ok: '✅', telat: '⏰', error: '❌', info: 'ℹ️', idle: '📷' }[jenis];
+    $('nama').textContent = nama;
+    $('ket').textContent = ket || '';
+    clearTimeout(timerLayar);
+    if (jenis !== 'idle') timerLayar = setTimeout(layarSiap, 3500);
+  }
+  function layarSiap() {
+    tampil('idle', 'Arahkan kartu ke kamera', D ? 'Masuk ' + D.jamMasuk + ' · Terlambat setelah ' + D.batas : '');
+  }
+  function hitungHadir() {
+    var n = 0;
+    D.list.forEach(function (s) { if (s.j) n++; });
+    $('statHadir').textContent = n;
+    $('statTotal').textContent = D.list.length;
+  }
+  function tambahRiwayat(s, jam, telat) {
+    var li = document.createElement('li');
+    var a = document.createElement('span'); a.textContent = s.n + ' (' + s.k + ')';
+    var b = document.createElement('span'); b.className = telat ? 't' : 'w'; b.textContent = jam.slice(0, 5);
+    li.appendChild(a); li.appendChild(b);
+    var ol = $('riwayat');
+    ol.insertBefore(li, ol.firstChild);
+    while (ol.children.length > 30) ol.removeChild(ol.lastChild);
+  }
+  function statusKirim() {
+    var el = $('statKirim');
+    if (antre.length && gagalKirim) el.innerHTML = '<span class="putus">●</span> Offline — ' + antre.length + ' absen disimpan, dikirim saat online';
+    else if (antre.length) el.innerHTML = '<span class="tunda">●</span> Mengirim ' + antre.length + ' absen…';
+    else el.innerHTML = '<span class="on">●</span> Terhubung — semua absen sudah tersimpan';
+  }
+
+  /* ---------- data ---------- */
+  function pakaiData(d) {
+    D = d;
+    if (d.now) offset = d.now - Date.now();
+    D.list = (d.siswa || []).map(function (a) { return { n: a[0], k: a[1], j: a[2] }; });
+    D.kartu = {};
+    for (var kd in d.kode) D.kartu[kd] = D.list[d.kode[kd]];
+    antre.forEach(function (a) {
+      var s = D.kartu[norm(a.uid)], w = bagian(a.t + offset);
+      if (s && !s.j && w.tgl === D.tanggal) s.j = w.jam;
+    });
+    $('namaSekolah').textContent = D.sekolah;
+    $('judulMulai').textContent = D.sekolah;
+    document.title = 'Absensi — ' + D.sekolah;
+    hitungHadir();
+    if ($('layar').className.indexOf('idle') >= 0) layarSiap();
+  }
+  function muatData() {
+    return api({ aksi: 'data' })
+      .then(function (d) { simpan(KUNCI_DATA, d); pakaiData(d); return true; })
+      .catch(function (e) {
+        var c = baca(KUNCI_DATA);
+        if (c && !D) { c.now = 0; pakaiData(c); }
+        if (!D) throw e;
+        return false;
+      });
+  }
+
+  /* ---------- proses scan ---------- */
+  function prosesTap(mentah) {
+    if (!D || !aktif) return;
+    var uid = norm(mentah);
+    if (!uid) return;
+    var t = Date.now();
+    var dobel = tapTerakhir.uid === uid && t - tapTerakhir.t < 3000;
+    tapTerakhir = { uid: uid, t: t };       // selama kartu masih di depan kamera, tidak diulang
+    if (dobel) return;
+
+    var s = D.kartu[uid];
+    if (!s) { tampil('error', 'Kartu tidak dikenal', 'Kode: ' + mentah); bunyi('error'); return; }
+    if (s.j) { tampil('info', s.n, s.k + ' · sudah absen pukul ' + s.j.slice(0, 5)); bunyi('info'); return; }
+
+    var w = bagian(sekarang());
+    var telat = w.menit > D.batasMenit;
+    s.j = w.jam;
+    antre.push({ id: t + '-' + Math.random().toString(36).slice(2, 7), uid: String(mentah).trim(), t: t, titik: titik });
+    simpan(KUNCI_ANTRE, antre);
+    hitungHadir();
+    tambahRiwayat(s, w.jam, telat);
+    tampil(telat ? 'telat' : 'ok', s.n, s.k + ' · ' + w.jam.slice(0, 5) + ' · ' + (telat ? 'TERLAMBAT' : 'Tepat waktu'));
+    bunyi(telat ? 'telat' : 'ok');
+    if (navigator.vibrate) navigator.vibrate(telat ? [120, 80, 120] : 120);
+    statusKirim();
+  }
+
+  function kirim() {
+    if (mengirim || !antre.length) { statusKirim(); return; }
+    mengirim = true;
+    var paket = antre.slice(0, 50);
+    api({ aksi: 'absen', list: paket, kirimT: Date.now() })
+      .then(function (hasil) {
+        var selesai = {};
+        (hasil || []).forEach(function (h) { selesai[h.id] = 1; });
+        antre = antre.filter(function (a) { return !selesai[a.id]; });
+        simpan(KUNCI_ANTRE, antre);
+        gagalKirim = 0;
+      })
+      .catch(function () { gagalKirim++; })
+      .then(function () { mengirim = false; statusKirim(); });
+  }
+
+  /* ---------- kamera ---------- */
+  function nyalakanKamera() {
+    if (kameraJalan || typeof Html5Qrcode === 'undefined') {
+      if (typeof Html5Qrcode === 'undefined') $('kameraInfo').textContent = 'Pustaka scanner gagal dimuat. Periksa internet lalu muat ulang.';
+      return;
+    }
+    if (!qr) qr = new Html5Qrcode('reader', { verbose: false,
+      formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE, Html5QrcodeSupportedFormats.CODE_128],
+      experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
+    $('kameraInfo').textContent = 'Menyalakan kamera…';
+    qr.start({ facingMode: arahKamera },
+      { fps: 10, qrbox: function (w, h) { var m = Math.floor(Math.min(w, h) * 0.7); return { width: m, height: m }; } },
+      function (teks) { prosesTap(teks); },
+      function () {})
+      .then(function () { kameraJalan = true; $('kameraInfo').style.display = 'none'; $('btnJeda').textContent = 'Matikan Kamera'; })
+      .catch(function (e) {
+        $('kameraInfo').style.display = 'flex';
+        $('kameraInfo').textContent = 'Kamera tidak bisa dibuka: ' + (e && e.message || e) +
+          '. Pastikan izin kamera diberikan untuk situs ini.';
+      });
+  }
+  function matikanKamera() {
+    if (!qr || !kameraJalan) return Promise.resolve();
+    return qr.stop().then(function () {
+      kameraJalan = false;
+      $('kameraInfo').style.display = 'flex';
+      $('kameraInfo').textContent = 'Kamera mati';
+      $('btnJeda').textContent = 'Nyalakan Kamera';
+    }).catch(function () {});
+  }
+  $('btnKamera').onclick = function () {
+    arahKamera = arahKamera === 'environment' ? 'user' : 'environment';
+    simpan(KUNCI_KAM, arahKamera);
+    matikanKamera().then(nyalakanKamera);
+  };
+  $('btnJeda').onclick = function () { kameraJalan ? matikanKamera() : nyalakanKamera(); };
+
+  /* ---------- scanner barcode/RFID USB (seperti keyboard) tetap bisa ---------- */
+  var buffer = '', waktuKetik = 0;
+  document.addEventListener('keydown', function (e) {
+    var el = document.activeElement;
+    if (el && (el.tagName === 'INPUT' || el.tagName === 'SELECT')) return;
+    var t = Date.now();
+    if (t - waktuKetik > 800) buffer = '';
+    waktuKetik = t;
+    if (e.key === 'Enter') { e.preventDefault(); if (buffer) prosesTap(buffer); buffer = ''; }
+    else if (e.key && e.key.length === 1) buffer += e.key;
+  });
+
+  /* ---------- cetak kartu QR ---------- */
+  var dataKartu = null;
+  function masukCetak() {
+    aktif = false;
+    matikanKamera();
+    document.body.classList.add('cetak');
+    $('pinCetak').focus();
+  }
+  function keluarCetak() {
+    document.body.classList.remove('cetak');
+    $('mulai').hidden = false;
+  }
+  function ambilKartu() {
+    $('infoCetak').textContent = 'Mengambil data… (pertama kali bisa ±1 menit karena membuat kode QR)';
+    api({ aksi: 'kartu', pin: $('pinCetak').value })
+      .then(function (d) {
+        dataKartu = d;
+        var kelas = {};
+        d.kartu.forEach(function (k) { kelas[k.k] = 1; });
+        var sel = $('pilihKelas');
+        sel.innerHTML = '<option value="">Semua kelas (' + d.kartu.length + ' kartu)</option>';
+        Object.keys(kelas).sort().forEach(function (k) {
+          var o = document.createElement('option'); o.value = k; o.textContent = 'Kelas ' + k; sel.appendChild(o);
+        });
+        sel.disabled = false; $('btnPrint').disabled = false;
+        gambarKartu();
+      })
+      .catch(function (e) { $('infoCetak').textContent = '❌ ' + e.message; });
+  }
+  function gambarKartu() {
+    var kls = $('pilihKelas').value;
+    var daftar = dataKartu.kartu.filter(function (k) { return k.q && (!kls || k.k === kls); });
+    var lembar = $('lembar');
+    lembar.innerHTML = '';
+    daftar.forEach(function (k) {
+      var kartu = document.createElement('div'); kartu.className = 'kartu';
+      var q = document.createElement('div'); q.className = 'qr';
+      var isi = document.createElement('div'); isi.className = 'isi';
+      [['sek', dataKartu.sekolah], ['nm', k.n], ['kl', 'Kelas ' + k.k], ['ks', 'NISN ' + k.nisn], ['ks', k.q]]
+        .forEach(function (p) { var d = document.createElement('div'); d.className = p[0]; d.textContent = p[1]; isi.appendChild(d); });
+      kartu.appendChild(q); kartu.appendChild(isi); lembar.appendChild(kartu);
+      new QRCode(q, { text: k.q, width: 200, height: 200, correctLevel: QRCode.CorrectLevel.M });
+    });
+    $('infoCetak').textContent = daftar.length + ' kartu · 10 kartu per lembar A4 · gunting di garis putus-putus';
+  }
+  $('btnKeCetak').onclick = masukCetak;
+  $('btnAmbilKartu').onclick = ambilKartu;
+  $('pinCetak').addEventListener('keydown', function (e) { if (e.key === 'Enter') ambilKartu(); });
+  $('pilihKelas').onchange = gambarKartu;
+  $('btnPrint').onclick = function () { setTimeout(function () { window.print(); }, 300); };
+  $('btnKeluarCetak').onclick = keluarCetak;
+
+  /* ---------- pengaturan link & titik ---------- */
+  function bukaSetup(pesan) {
+    $('inpApi').value = API; $('inpTitik').value = titik;
+    $('setupPesan').textContent = pesan || '';
+    $('setup').hidden = false;
+  }
+  $('btnSimpanApi').onclick = function () {
+    var u = $('inpApi').value.trim();
+    if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(u)) {
+      $('setupPesan').textContent = 'Link harus diawali https://script.google.com/ dan berakhiran /exec';
+      return;
+    }
+    API = u; titik = $('inpTitik').value.trim() || 'Kamera';
+    simpan(KUNCI_API, API); simpan(KUNCI_TITIK, titik);
+    $('setup').hidden = true;
+    mulaiMuat();
+  };
+  $('btnUbahApi').onclick = function () { bukaSetup(); };
+
+  /* ---------- mulai ---------- */
+  $('btnMulai').onclick = function () {
+    $('mulai').hidden = true;
+    aktif = true;
+    bunyi('');
+    layarSiap();
+    nyalakanKamera();
+  };
+  $('btnMenu').onclick = function () {
+    aktif = false;
+    matikanKamera();
+    $('mulaiInfo').textContent = 'Absen dijeda.';
+    $('btnMulai').textContent = 'Lanjutkan Absen';
+    $('mulai').hidden = false;
+  };
+
+  function mulaiMuat() {
+    $('infoTitik').textContent = 'Titik absen: ' + titik;
+    $('mulaiInfo').textContent = 'Memuat data siswa…';
+    $('btnMulai').disabled = true;
+    muatData().then(function () {
+      $('mulaiInfo').textContent = D.list.length + ' siswa, ' + Object.keys(D.kode).length +
+        ' kode kartu terdaftar. Klik Mulai, izinkan kamera, lalu biarkan halaman ini terbuka.';
+      $('btnMulai').disabled = false;
+    }).catch(function (e) {
+      $('mulaiInfo').textContent = 'Gagal memuat data: ' + e.message + '. Periksa internet atau link Apps Script.';
+    });
+  }
+
+  setInterval(function () {
+    var w = bagian(sekarang());
+    $('jam').textContent = w.jam;
+    $('tanggal').textContent = fmtTgl.format(new Date(sekarang()));
+    if (D && w.tgl !== D.tanggal) {
+      D.tanggal = w.tgl;
+      D.list.forEach(function (s) { s.j = ''; });
+      hitungHadir(); muatData().catch(function () {});
+    }
+  }, 1000);
+  setInterval(kirim, 3000);
+  setInterval(function () { if (aktif) muatData().catch(function () {}); }, 5 * 60 * 1000);
+
+  var prm = new URLSearchParams(location.search);
+  if (prm.get('api')) simpan(KUNCI_API, prm.get('api'));
+  if (prm.get('titik')) simpan(KUNCI_TITIK, prm.get('titik'));
+  API = baca(KUNCI_API) || '';
+  titik = baca(KUNCI_TITIK) || 'Kamera';
+  antre = baca(KUNCI_ANTRE) || [];
+  if (API) mulaiMuat(); else bukaSetup('Langkah pertama: sambungkan halaman ini ke Google Sheets sekolah.');
+})();
+</script>
+</body>
+</html>
