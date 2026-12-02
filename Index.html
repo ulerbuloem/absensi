@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Absensi Siswa — Scan QR</title>
 <!--
-  ABSENSI SISWA — Halaman Scan Kamera v6 (muat 1 layar di tablet/HP + suara + kartu pelajar SDN 1 Suci)
+  ABSENSI SISWA — Halaman Scan Kamera v7 (scan cepat di laptop, muat 1 layar di tablet/HP + suara + kartu pelajar SDN 1 Suci)
   Di-hosting di luar Apps Script (mis. GitHub Pages) karena kamera diblokir di dalam Apps Script.
   Bisa juga dipakai dengan scanner barcode/RFID USB. Data dikirim ke Google Sheets lewat link Apps Script.
 -->
@@ -174,8 +174,9 @@
   main { min-height: 0; }
   .kolom { min-height: 0; position: relative; }
   #kamera { flex: 1; min-height: 0; container-type: size; }
-  #reader, #reader > div { width: 100% !important; height: 100% !important; border: 0 !important; }
-  #reader video { width: 100% !important; height: 100% !important; object-fit: cover; }
+  /* gambar kamera TIDAK boleh ditarik/gepeng (QR jadi sulit dibaca): lebar penuh, tinggi proporsional, kelebihan dipotong */
+  #reader { position: absolute !important; left: 0; right: 0; top: 50%; transform: translateY(-50%); border: 0 !important; }
+  #reader video { width: 100% !important; height: auto !important; display: block; }
   #kamera::before { content: ""; position: absolute; z-index: 2; pointer-events: none; left: 50%; top: 50%;
                     width: 150px; height: 150px; width: min(60cqw, 72cqh); height: min(60cqw, 72cqh); transform: translate(-50%, -50%);
                     border: 3px solid rgba(94,234,212,.85); border-radius: 18px;
@@ -183,6 +184,7 @@
   .kolom > .baris { position: absolute; right: 10px; bottom: 10px; z-index: 3; gap: 6px; }
   .kolom > .baris button { padding: 7px 11px; font-size: 13px; background: rgba(10,15,45,.6); }
   .layar { min-height: 0; }
+  #qr-shaded-region { display: none !important; }   /* pakai bingkai hijau sendiri */
 
   /* Tablet / HP posisi tegak (mis. Samsung Galaxy Tab A8) */
   @media (orientation: portrait), (max-width: 860px) {
@@ -523,7 +525,10 @@
       experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
     $('kameraInfo').textContent = 'Menyalakan kamera…';
     qr.start({ facingMode: arahKamera },
-      { fps: 12 },   // pindai seluruh gambar kamera (tampilan dipotong agar muat 1 layar)
+      { fps: 15,
+        // hanya area tengah yang dibaca: jauh lebih cepat di laptop (tanpa pembaca barcode bawaan)
+        qrbox: function (w, h) { var m = Math.max(120, Math.floor(Math.min(w, h) * 0.75)); return { width: m, height: m }; },
+        disableFlip: true },   // tidak perlu mencoba gambar terbalik → 2x lebih cepat
       function (teks) { prosesTap(teks); },
       function () {})
       .then(function () { kameraJalan = true; $('kameraInfo').style.display = 'none'; $('btnJeda').textContent = '⏸ Matikan'; })
